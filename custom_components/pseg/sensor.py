@@ -1,4 +1,4 @@
-"""Sensors for the PSE&G Energy integration."""
+"""Sensors for the MyMeter Energy integration (PSE&G, City of Richland WA, and others)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from homeassistant.components.sensor import (
     SensorStateClass,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import UnitOfEnergy, UnitOfTemperature
+from homeassistant.const import UnitOfEnergy, UnitOfTemperature, UnitOfVolume
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity import DeviceInfo
@@ -28,6 +28,7 @@ from .const import (
     ATTR_LATEST_COST,
     ATTR_LATEST_DATE,
     ATTR_METER,
+    ATTR_PREVIOUS_CCF,
     ATTR_PREVIOUS_COST,
     ATTR_PREVIOUS_DATE,
     ATTR_PREVIOUS_KWH,
@@ -37,7 +38,10 @@ from .const import (
     ATTR_TEMPERATURE_AVG,
     ATTR_TEMPERATURE_HIGH,
     ATTR_TEMPERATURE_LOW,
+    CONF_PORTAL_URL,
+    DEFAULT_PORTAL_URL,
     DOMAIN,
+    PORTALS,
 )
 from .coordinator import PsegDataUpdateCoordinator
 
@@ -49,7 +53,7 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up PSE&G sensor entries."""
+    """Set up MyMeter Energy sensor entries."""
     coordinator: PsegDataUpdateCoordinator = hass.data[DOMAIN][entry.entry_id]
 
     # Automated migration for entity unique IDs and entity IDs from legacy naming
@@ -92,6 +96,13 @@ async def async_setup_entry(
         PsegConnectionStatusSensor(coordinator, entry),
     ]
 
+    # Add water sensors when the coordinator has water data (e.g. City of Richland WA)
+    if coordinator.client and coordinator.client._water_service_type is not None:
+        entities.extend([
+            PsegWaterConsumptionSensor(coordinator, entry),
+            PsegWaterCostSensor(coordinator, entry),
+        ])
+
     async_add_entities(entities)
 
 
@@ -111,10 +122,13 @@ class PsegBaseSensor(CoordinatorEntity[PsegDataUpdateCoordinator], RestoreEntity
         self.entry = entry
         self._key = key
         self._attr_unique_id = f"{entry.entry_id}_{key}"
+        # Use portal-specific device name when available
+        _portal_url = entry.data.get(CONF_PORTAL_URL) or entry.options.get(CONF_PORTAL_URL) or DEFAULT_PORTAL_URL
+        _portal_label = PORTALS.get(_portal_url, "MyMeter Energy")
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
-            name="PSE&G",
-            manufacturer="Public Service Enterprise Group",
+            name=_portal_label,
+            manufacturer="Itron / VertexOne (MyMeter platform)",
             model="Smart AMI Meter",
         )
         self.entity_id = f"sensor.pseg_{key}"
@@ -354,3 +368,113 @@ class PsegNextUpdateSensor(PsegBaseSensor):
             except Exception:
                 pass
         return None
+
+
+class PsegWaterConsumptionSensor(PsegBaseSensor):
+    """Sensor for water consumption in CCF (hundred cubic feet).
+
+    Only present on portals that offer water service (e.g. City of Richland WA).
+    State is the most recent day's consumption from the MyMeter portal; note that
+    the portal may lag 1-2 days behind real time.
+    """
+
+    _attr_name = "Water Consumption"
+    _attr_device_class = SensorDeviceClass.WATER
+    _attr_state_class = None
+    _attr_native_unit_of_measurement = UnitOfVolume.CENTUM_CUBIC_FEET
+    _attr_icon = "mdi:water"
+
+    def __init__(self, coordinator: PsegDataUpdateCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry, "water_consumption")
+
+    @property
+    def _water_data(self) -> Optional[Dict[str, Any]]:
+        """Return the water sub-dict from coordinator data."""
+        d = self._data
+        if d:
+            return d.get("water")
+        return None
+
+    @property
+    def native_value(self) -> Optional[float]:
+        """Return the latest day's water consumption in CCF."""
+        if self._water_data and "latest_ccf" in self._water_data:
+            return self._water_data.get("latest_ccf")
+        if self._restored_state:
+            try:
+                return float(self._restored_state.state)
+            except (ValueError, TypeError):
+                pass
+        return None
+
+    @property
+    def extra_state_attributes(self) -> Dict[str, Any]:
+        attrs: Dict[str, Any] = {}
+        if self._restored_state and self._restored_state.attributes:
+            attrs.update({
+                k: v for k, v in self._restored_state.attributes.items()
+                if k not in ("state_class", "device_class", "unit_of_measurement", "icon", "friendly_name")
+            })
+        wd = self._water_data
+        if wd:
+            attrs.update({
+                ATTR_METER: wd.get("meter"),
+                ATTR_LATEST_DATE: wd.get("latest_date"),
+                ATTR_PREVIOUS_DATE: wd.get("previous_date"),
+                ATTR_PREVIOUS_CCF: wd.get("previous_ccf"),
+                ATTR_PREVIOUS_COST: wd.get("previous_cost"),
+                ATTR_LATEST_COST: wd.get("latest_cost"),
+                ATTR_RATE_APPLIED: getattr(self.coordinator, "effective_water_rate", None),
+                "history_14d_water": wd.get("history_14d_water", []),
+                "last_updated": wd.get("last_updated"),
+            })
+        return attrs
+
+
+class PsegWaterCostSensor(PsegBaseSensor):
+    """Sensor for water cost in USD.
+
+    Only present on portals that offer water service (e.g. City of Richland WA).
+    Cost is estimated using the configured water rate ($/CCF); the portal does not
+    return an exact dollar amount for water the way some portals do for electricity.
+    """
+
+    _attr_name = "Water Cost"
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_state_class = None
+    _attr_native_unit_of_measurement = "USD"
+    _attr_icon = "mdi:currency-usd"
+
+    def __init__(self, coordinator: PsegDataUpdateCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coordinator, entry, "water_cost")
+
+    @property
+    def _water_data(self) -> Optional[Dict[str, Any]]:
+        d = self._data
+        if d:
+            return d.get("water")
+        return None
+
+    @property
+    def native_value(self) -> Optional[float]:
+        """Return the latest day's estimated water cost in USD."""
+        if self._water_data and "latest_cost" in self._water_data:
+            return self._water_data.get("latest_cost")
+        if self._restored_state:
+            try:
+                return float(self._restored_state.state)
+            except (ValueError, TypeError):
+                pass
+        return None
+
+    @property
+    def extra_state_attributes(self) -> Dict[str, Any]:
+        attrs: Dict[str, Any] = {}
+        wd = self._water_data
+        if wd:
+            attrs.update({
+                ATTR_RATE_APPLIED: getattr(self.coordinator, "effective_water_rate", None),
+                ATTR_PREVIOUS_COST: wd.get("previous_cost"),
+                ATTR_LATEST_DATE: wd.get("latest_date"),
+            })
+        return attrs
