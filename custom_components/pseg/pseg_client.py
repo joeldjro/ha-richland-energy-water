@@ -17,7 +17,14 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from .const import DEFAULT_ELECTRIC_RATE, DEFAULT_PORTAL_URL, PORTAL_SERVICE_TYPES
+from .const import (
+    DEFAULT_PORTAL_URL,
+    DEFAULT_WATER_RATE,
+    PORTAL_DEFAULT_ELECTRIC_RATES,
+    DEFAULT_ELECTRIC_RATE,
+    PORTAL_SERVICE_TYPES,
+    PORTAL_URL_RICHLAND,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -26,11 +33,19 @@ _LOGGER = logging.getLogger(__name__)
 KEEPALIVE_PATH = "/Widget/LoadWidgets"
 # Selects the service (electric or gas) whose usage the dashboard chart shows
 SERVICE_TYPE_PATH = "/Dashboard/SetServiceType"
-# The portals' local time zone (NJ and Long Island); MyMeter timestamps are wall-clock times in it.
-PORTAL_TIMEZONE = ZoneInfo("America/New_York")
+# Per-portal time zones. MyMeter timestamps are wall-clock times in the portal's local zone.
+# NJ and Long Island portals use Eastern time; Richland WA uses Pacific time.
+PORTAL_TIMEZONES = {
+    "default": ZoneInfo("America/New_York"),
+    PORTAL_URL_RICHLAND: ZoneInfo("America/Los_Angeles"),
+}
 
 
-def portal_time_to_utc(x_ms: float, fold: int = 0) -> datetime:
+def portal_time_to_utc(
+    x_ms: float,
+    tz: ZoneInfo = None,
+    fold: int = 0,
+) -> datetime:
     """Convert a MyMeter chart timestamp to an aware UTC datetime.
 
     MyMeter encodes the portal's local wall-clock time as if it were UTC: the
@@ -38,11 +53,14 @@ def portal_time_to_utc(x_ms: float, fold: int = 0) -> datetime:
     Reading it as a real UTC moment puts every point 4 hours (5 in winter) too
     early, so daily statistics land on the previous day.
 
+    `tz` is the portal's local time zone (defaults to Eastern for PSE&G NJ/LI).
     `fold=1` selects the second occurrence of a wall-clock time that repeats
     when the clocks go back (both 1 AM hours carry the same x).
     """
+    if tz is None:
+        tz = PORTAL_TIMEZONES["default"]
     wall_clock = datetime.fromtimestamp(x_ms / 1000, tz=timezone.utc).replace(
-        tzinfo=PORTAL_TIMEZONE, fold=fold
+        tzinfo=tz, fold=fold
     )
     return wall_clock.astimezone(timezone.utc)
 
@@ -116,23 +134,36 @@ def select_meter_series(series_list: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 class PsegClient:
-    """Client for PSE&G MySmartEnergy."""
+    """Client for MyMeter Energy portals (PSE&G NJ, Richland WA, and others)."""
 
     def __init__(
         self,
         cookie: str,
         user_configured_rate: Optional[float] = None,
         portal_url: str = DEFAULT_PORTAL_URL,
+        user_configured_water_rate: Optional[float] = None,
     ) -> None:
         self.base_url = portal_url.rstrip("/")
-        self.service_type = PORTAL_SERVICE_TYPES.get(self.base_url)
+        # Portal-aware time zone for converting MyMeter wall-clock timestamps to UTC.
+        self.portal_timezone = PORTAL_TIMEZONES.get(self.base_url, PORTAL_TIMEZONES["default"])
+        # Service type IDs for this portal; None means no explicit selection is needed.
+        _svc = PORTAL_SERVICE_TYPES.get(self.base_url, {})
+        self._electric_service_type: Optional[int] = _svc.get("electric")
+        self._water_service_type: Optional[int] = _svc.get("water")
+        self._gas_service_type: Optional[int] = _svc.get("gas")
         self.cookie = cookie
         try:
             self.user_configured_rate = float(user_configured_rate) if user_configured_rate and float(user_configured_rate) > 0 else None
         except (ValueError, TypeError):
             self.user_configured_rate = None
+        try:
+            self.user_configured_water_rate = float(user_configured_water_rate) if user_configured_water_rate and float(user_configured_water_rate) > 0 else None
+        except (ValueError, TypeError):
+            self.user_configured_water_rate = None
 
-        self.effective_rate = self.user_configured_rate or DEFAULT_ELECTRIC_RATE
+        _portal_default_rate = PORTAL_DEFAULT_ELECTRIC_RATES.get(self.base_url, DEFAULT_ELECTRIC_RATE)
+        self.effective_rate = self.user_configured_rate or _portal_default_rate
+        self.effective_water_rate = self.user_configured_water_rate or DEFAULT_WATER_RATE
         self.rate_source = "user_configured" if self.user_configured_rate else "default"
         self.rate_7d_avg: Optional[float] = None
         self.days_used_for_rate: int = 0
@@ -239,18 +270,22 @@ class PsegClient:
             raise PsegAuthError("Session expired: Redirected to login")
         self._remember_renewed_cookies()
 
-    def _select_service_type(self) -> None:
-        """Make the dashboard chart show the electric service on portals that also have gas.
+    def _select_service_type(self, service_type_id: Optional[int] = None) -> None:
+        """Select the service type (electric, water, gas) the dashboard chart will show.
+
+        Required on portals whose accounts can hold more than one service (e.g. PSE&G NJ
+        with electric+gas, or Richland WA with electric+water). Pass the service type ID
+        to select before each fetch; None means no selection is needed and this is a no-op.
 
         MyMeter answers with a redirect back to the dashboard, which is not followed.
         The session itself is checked by the dashboard request that follows.
         """
-        if self.service_type is None:
+        if service_type_id is None:
             return
         try:
             resp = self.session.get(
                 f"{self.base_url}{SERVICE_TYPE_PATH}",
-                params={"ServiceType": self.service_type},
+                params={"ServiceType": service_type_id},
                 allow_redirects=False,
                 timeout=25,
             )
@@ -259,10 +294,10 @@ class PsegClient:
         if resp.status_code >= 400:
             # The chart then shows whichever service was selected before; the fetch goes on.
             _LOGGER.warning(
-                "MyMeter did not accept service type %s (HTTP %s)", self.service_type, resp.status_code
+                "MyMeter did not accept service type %s (HTTP %s)", service_type_id, resp.status_code
             )
             return
-        _LOGGER.debug("Selected MyMeter service type %s (HTTP %s)", self.service_type, resp.status_code)
+        _LOGGER.debug("Selected MyMeter service type %s (HTTP %s)", service_type_id, resp.status_code)
 
     def _get_verification_token(self) -> str:
         """Extract __RequestVerificationToken from the /Dashboard page."""
@@ -294,7 +329,7 @@ class PsegClient:
         chunk_days: int = 90,
     ) -> list[dict[str, Any]]:
         """Fetch historical usage and cost data across a date range in polite chunks."""
-        self._select_service_type()
+        self._select_service_type(self._electric_service_type)
         token = self._get_verification_token()
 
         try:
@@ -319,7 +354,7 @@ class PsegClient:
             curr_end = min(curr_start + timedelta(days=chunk_days), end_dt)
             chunk_start_str = curr_start.strftime("%Y-%m-%d")
             chunk_end_str = curr_end.strftime("%Y-%m-%d")
-            _LOGGER.info("Fetching PSE&G history chunk from %s to %s...", chunk_start_str, chunk_end_str)
+            _LOGGER.info("Fetching history chunk from %s to %s...", chunk_start_str, chunk_end_str)
 
             chart_setup_data_kwh = {
                 "__RequestVerificationToken": token,
@@ -388,7 +423,7 @@ class PsegClient:
                             date_iso = p_start
 
                         x = pt.get("x", 0)
-                        start_utc = portal_time_to_utc(x) if x else None
+                        start_utc = portal_time_to_utc(x, tz=self.portal_timezone) if x else None
                         cost_val = round(kwh * self.effective_rate, 4)
 
                         records_map[date_iso] = {
@@ -413,7 +448,7 @@ class PsegClient:
 
     def fetch_energy_data(self, days_back: int = 14) -> Dict[str, Any]:
         """Fetch usage and temperature data using the 3-step MyMeter chart sequence."""
-        self._select_service_type()
+        self._select_service_type(self._electric_service_type)
         token = self._get_verification_token()
 
         end_dt = datetime.now()
@@ -485,7 +520,7 @@ class PsegClient:
             if "Temperature" in str(s.get("name") or ""):
                 temp_series = s
 
-        meter_name = meter_series.get("name") or "PSE&G Electric Meter"
+        meter_name = meter_series.get("name") or "Electric Meter"
         detailed_pts = meter_series.get("data", [])
         temp_pts = temp_series.get("data", [])
 
@@ -498,7 +533,7 @@ class PsegClient:
                 x = pt.get("x", 0)
                 # A repeated timestamp is the second 1 AM hour of the night
                 # the clocks go back.
-                start_utc = portal_time_to_utc(x, fold=1 if x == prev_x else 0)
+                start_utc = portal_time_to_utc(x, tz=self.portal_timezone, fold=1 if x == prev_x else 0)
                 prev_x = x
                 value = point_value(pt)
                 if value is None:
@@ -510,7 +545,7 @@ class PsegClient:
                 try:
                     date_iso = datetime.strptime(start_str, "%m/%d/%Y").strftime("%Y-%m-%d")
                 except Exception:
-                    date_iso = start_utc.astimezone(PORTAL_TIMEZONE).strftime("%Y-%m-%d")
+                    date_iso = start_utc.astimezone(self.portal_timezone).strftime("%Y-%m-%d")
 
                 daily_kwh_map[date_iso] = round(daily_kwh_map.get(date_iso, 0.0) + kwh, 4)
                 parsed_pts.append({
@@ -527,7 +562,7 @@ class PsegClient:
             effective_rate = self.user_configured_rate
             rate_source = "user_configured"
         else:
-            effective_rate = DEFAULT_ELECTRIC_RATE
+            effective_rate = PORTAL_DEFAULT_ELECTRIC_RATES.get(self.base_url, DEFAULT_ELECTRIC_RATE)
             rate_source = "default"
 
         self.effective_rate = effective_rate
@@ -536,7 +571,7 @@ class PsegClient:
         self.days_used_for_rate = 0
 
         _LOGGER.debug(
-            "PSE&G Rate Resolved: %s $/kWh (source=%s)",
+            "Electric rate resolved: %s $/kWh (source=%s)",
             effective_rate,
             rate_source,
         )
@@ -592,4 +627,135 @@ class PsegClient:
             "rate_source": rate_source,
             "rate_7d_avg": None,
             "days_used_for_rate": 0,
+        }
+
+    def fetch_water_data(self, days_back: int = 14) -> Optional[Dict[str, Any]]:
+        """Fetch water usage data (CCF) using the 3-step MyMeter chart sequence.
+
+        Returns None when this portal does not carry a water service (e.g. PSE&G NJ/LI).
+        The portal must have already been signed in with a valid session cookie.
+        """
+        if self._water_service_type is None:
+            return None
+
+        self._select_service_type(self._water_service_type)
+        token = self._get_verification_token()
+
+        end_dt = datetime.now()
+        start_dt = end_dt - timedelta(days=days_back)
+        start_str = start_dt.strftime("%Y-%m-%d")
+        end_str = end_dt.strftime("%Y-%m-%d")
+
+        headers2 = {
+            "Content-Type": "application/x-www-form-urlencoded",
+            "X-Requested-With": "XMLHttpRequest",
+            "Origin": self.base_url,
+        }
+
+        chart_setup_data = {
+            "__RequestVerificationToken": token,
+            "UsageInterval": "6",   # 6 = Daily
+            "UsageType": "1",       # 1 = Consumption (CCF when water service is selected)
+            "jsTargetName": "StorageType",
+            "EnableHoverChart": "true",
+            "Start": start_str,
+            "End": end_str,
+            "IsRangeOpen": "False",
+            "MaintainMaxDate": "true",
+            "SelectedViaDateRange": "False",
+            "ChartComparison": "1",
+            "ChartComparison2": "0",
+            "ChartComparison3": "0",
+            "ChartComparison4": "0",
+        }
+
+        try:
+            resp2 = self.session.post(
+                f"{self.base_url}/Dashboard/Chart",
+                data=chart_setup_data,
+                headers=headers2,
+                timeout=25,
+            )
+            resp2.raise_for_status()
+
+            ts = int(time.time() * 1000)
+            resp3 = self.session.get(
+                f"{self.base_url}/Dashboard/ChartData",
+                params={"_": ts},
+                headers=headers2,
+                timeout=25,
+            )
+            resp3.raise_for_status()
+            data = resp3.json()
+        except requests.RequestException as err:
+            raise PsegConnectionError(f"Network error fetching water data: {err}") from err
+        except json.JSONDecodeError as err:
+            raise PsegConnectionError(f"Invalid JSON returned from water chart: {err}") from err
+
+        chart_data = data.get("Data")
+        if not chart_data or not isinstance(chart_data, dict):
+            ajax_results = data.get("AjaxResults") or []
+            for ar in ajax_results:
+                if isinstance(ar, dict) and ar.get("Action") == "Redirect":
+                    raise PsegAuthError("Session expired: Redirected to login portal")
+            raise PsegConnectionError("No chart data returned from water fetch. Unexpected portal response.")
+
+        series_list = chart_data.get("series", [])
+        if not series_list:
+            raise PsegConnectionError("No series data in water chart response.")
+
+        meter_series = select_meter_series(series_list)
+        meter_name = meter_series.get("name") or "Water Meter"
+        detailed_pts = meter_series.get("data", [])
+
+        # Parse CCF data points and aggregate daily totals
+        daily_ccf_map: dict[str, float] = {}
+        prev_x = None
+        for pt in detailed_pts:
+            if isinstance(pt, dict):
+                x = pt.get("x", 0)
+                start_utc = portal_time_to_utc(x, tz=self.portal_timezone, fold=1 if x == prev_x else 0)
+                prev_x = x
+                value = point_value(pt)
+                if value is None:
+                    continue
+                ccf = round(value, 4)
+                hs = pt.get("hs", {})
+                start_str_pt = hs.get("start", "")
+                try:
+                    date_iso = datetime.strptime(start_str_pt, "%m/%d/%Y").strftime("%Y-%m-%d")
+                except Exception:
+                    date_iso = start_utc.astimezone(self.portal_timezone).strftime("%Y-%m-%d")
+                daily_ccf_map[date_iso] = round(daily_ccf_map.get(date_iso, 0.0) + ccf, 4)
+
+        sorted_dates = sorted(daily_ccf_map.keys())
+
+        effective_water_rate = self.effective_water_rate
+        _LOGGER.debug("Water rate resolved: %s $/CCF", effective_water_rate)
+
+        # Build daily history (14 days)
+        history_14d_water = []
+        for d in sorted_dates:
+            day_ccf = round(daily_ccf_map[d], 2)
+            day_cost = round(day_ccf * effective_water_rate, 2)
+            history_14d_water.append({
+                "date": d,
+                "ccf": day_ccf,
+                "cost": day_cost,
+            })
+
+        latest_record = history_14d_water[-1] if history_14d_water else {"date": "None", "ccf": 0.0, "cost": 0.0}
+        prev_record = history_14d_water[-2] if len(history_14d_water) > 1 else {"date": "None", "ccf": 0.0, "cost": 0.0}
+
+        return {
+            "meter": meter_name,
+            "last_updated": datetime.now(timezone.utc).isoformat(),
+            "latest_date": latest_record["date"],
+            "latest_ccf": latest_record["ccf"],
+            "latest_cost": latest_record["cost"],
+            "previous_date": prev_record["date"],
+            "previous_ccf": prev_record["ccf"],
+            "previous_cost": prev_record["cost"],
+            "history_14d_water": history_14d_water,
+            "effective_water_rate": effective_water_rate,
         }

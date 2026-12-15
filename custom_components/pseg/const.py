@@ -1,6 +1,6 @@
-"""Constants for the City of Richland WA Energy and Water integration."""
+"""Constants for the MyMeter Energy integration (PSE&G, City of Richland WA, and other portals)."""
 
-DOMAIN = "richlandwa"
+DOMAIN = "pseg"
 
 CONF_USERNAME = "username"
 CONF_PASSWORD = "password"
@@ -28,25 +28,40 @@ KEEPALIVE_MAX_SECONDS = 5 * 60
 KEEPALIVE_RETRY_SECONDS = 60
 DEFAULT_AUTH_SERVER_URL = "http://127.0.0.1:8000"
 # MyMeter portals the integration can sign in to, by base URL. Entries created
-# before portal selection have no portal stored and use the default (WA).
+# before portal selection have no portal stored and use the default (NJ).
+PORTAL_URL_NJ = "https://mysmartenergy.nj.pseg.com"
+PORTAL_URL_LI = "https://mysmartenergy.psegliny.com"
 PORTAL_URL_RICHLAND = "https://myaccount.richlandwa.gov"
-DEFAULT_PORTAL_URL = PORTAL_URL_RICHLAND
+DEFAULT_PORTAL_URL = PORTAL_URL_NJ
 PORTALS = {
-    PORTAL_URL_RICHLAND: "City of Richland",
+    PORTAL_URL_NJ: "PSE&G New Jersey",
+    PORTAL_URL_LI: "PSEG Long Island (experimental)",
+    PORTAL_URL_RICHLAND: "City of Richland WA (experimental)",
 }
-# MyMeter keeps the selected service (electric or gas) in the session, and the usage
-# chart shows whichever one was viewed last, in the browser or by this integration.
-# On portals whose accounts can have both, the electric service is selected before
-# each fetch. Portals without an entry (Long Island: electric only) are left as they are.
-SERVICE_TYPE_ELECTRIC = 1  # gas is 4
-SERVICE_TYPE_WATER = 2 # water is 2 on Richland
+# MyMeter keeps the selected service (electric, gas, or water) in the session, and the
+# usage chart shows whichever one was viewed last, in the browser or by this integration.
+# On portals whose accounts can have both services, the electric service must be selected
+# before each electricity fetch and the water service before each water fetch.
+# Portals without an entry here have only electric service and no selection is needed.
+SERVICE_TYPE_ELECTRIC = 1
+SERVICE_TYPE_WATER = 2
+SERVICE_TYPE_GAS = 4
+# Per-portal service-type map: keys are "electric", "gas", "water" where present.
+# Portals with no entry have electric-only accounts (e.g. PSEG Long Island).
 PORTAL_SERVICE_TYPES = {
-    PORTAL_URL_RICHLAND: (SERVICE_TYPE_ELECTRIC, SERVICE_TYPE_WATER),
+    PORTAL_URL_NJ: {"electric": SERVICE_TYPE_ELECTRIC, "gas": SERVICE_TYPE_GAS},
+    PORTAL_URL_RICHLAND: {"electric": SERVICE_TYPE_ELECTRIC, "water": SERVICE_TYPE_WATER},
 }
-
-# Richland's average residential rate (~10.0¢/kWh in 2025 + 8.5% 2026 increase)
-# You can also leave this blank in Options to use the portal's 7-day rolling average
-DEFAULT_ELECTRIC_RATE = 0.1085
+# Default electricity rates ($/kWh). The user can override in the Options flow, or leave
+# blank to let the integration use the portal's own rolling average when available.
+# PSE&G NJ rate (~24.7 cents in 2024); Richland WA rate (~10.0c 2025 + 8.5% 2026 increase).
+PORTAL_DEFAULT_ELECTRIC_RATES = {
+    PORTAL_URL_NJ: 0.247,
+    PORTAL_URL_LI: 0.247,
+    PORTAL_URL_RICHLAND: 0.1085,
+}
+DEFAULT_ELECTRIC_RATE = 0.247
+# Default water rate ($/CCF). Richland WA average residential combined rate.
 DEFAULT_WATER_RATE = 0.85
 
 MFA_METHOD_SMS = "sms"

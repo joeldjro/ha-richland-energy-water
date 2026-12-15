@@ -2,8 +2,8 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connect PSEG Account",
-        "description": "Select the MyMeter portal your account belongs to. Long Island is experimental: Only a browser cookie works there, and it has not been tested by a Long Island customer yet.",
+        "title": "Connect MyMeter Account",
+        "description": "Select the MyMeter portal your account belongs to. Long Island and City of Richland WA are experimental portals that use a manual browser cookie for authentication.",
         "data": {
           "portal_url": "Portal"
         }
@@ -129,6 +129,7 @@
         "description": "Configure electricity rate override and companion authentication service settings.",
         "data": {
           "electric_rate": "Custom Electricity Rate ($/kWh, leave empty for auto-derived 7-day average)",
+          "water_rate": "Water Rate ($/CCF, leave empty to use default)",
           "auth_server_url": "Companion Auth Server URL (Optional, for automated sign-in only)",
           "keep_alive": "Keep Session Alive"
         },

@@ -29,13 +29,16 @@ from .const import (
     CONF_PASSWORD,
     CONF_PORTAL_URL,
     CONF_USERNAME,
+    CONF_WATER_RATE,
     DEFAULT_AUTH_SERVER_URL,
     DEFAULT_ELECTRIC_RATE,
     DEFAULT_MFA_METHOD,
     DEFAULT_PORTAL_URL,
+    DEFAULT_WATER_RATE,
     DOMAIN,
     MFA_METHOD_EMAIL,
     MFA_METHOD_SMS,
+    PORTAL_SERVICE_TYPES,
     PORTALS,
 )
 from .coordinator import keep_alive_enabled
@@ -837,16 +840,24 @@ class PsegConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         config_entry: config_entries.ConfigEntry,
     ) -> config_entries.OptionsFlow:
         """Get the options flow for this handler."""
-        return PsegOptionsFlowHandler()
+        return PsegOptionsFlowHandler(config_entry)
 
 
-class PsegOptionsFlowHandler(config_entries.OptionsFlow):
-    """Handle options flow for PSE&G Energy."""
+class PsegOptionsFlowHandler(config_entries.OptionsFlowWithReload):
+    """Handle options flow for MyMeter Energy.
+
+    Extends OptionsFlowWithReload so the integration automatically reloads when
+    options (rate, keep-alive, auth server) are changed.
+    """
+
+    def __init__(self, config_entry: config_entries.ConfigEntry) -> None:
+        """Store a reference to the config entry for portal-aware option display."""
+        self.config_entry = config_entry
 
     async def async_step_init(
         self, user_input: Optional[Dict[str, Any]] = None
     ) -> FlowResult:
-        """Manage the PSE&G options."""
+        """Manage the MyMeter Energy options."""
         errors: Dict[str, str] = {}
         if user_input is not None:
             # If user left rate empty or entered <= 0, normalize to None to enable 7-day average
@@ -857,6 +868,15 @@ class PsegOptionsFlowHandler(config_entries.OptionsFlow):
                         user_input[CONF_ELECTRIC_RATE] = None
                 except (ValueError, TypeError):
                     user_input[CONF_ELECTRIC_RATE] = None
+
+            # If user left water rate empty or entered <= 0, normalize to None
+            water_rate = user_input.get(CONF_WATER_RATE)
+            if water_rate is not None:
+                try:
+                    if float(water_rate) <= 0:
+                        user_input[CONF_WATER_RATE] = None
+                except (ValueError, TypeError):
+                    user_input[CONF_WATER_RATE] = None
 
             # Normalize auth_server_url (allow empty for cookie-only users)
             auth_url = user_input.get(CONF_AUTH_SERVER_URL)
@@ -902,6 +922,25 @@ class PsegOptionsFlowHandler(config_entries.OptionsFlow):
                 default=keep_alive_enabled(self.config_entry.data, self.config_entry.options),
             )
         ] = bool
+
+        # Only show water rate for portals that have water service (e.g. Richland WA)
+        _portal_url = self.config_entry.data.get(CONF_PORTAL_URL) or DEFAULT_PORTAL_URL
+        if PORTAL_SERVICE_TYPES.get(_portal_url, {}).get("water") is not None:
+            current_water_rate = self.config_entry.options.get(
+                CONF_WATER_RATE,
+                self.config_entry.data.get(CONF_WATER_RATE),
+            )
+            if current_water_rate is not None:
+                try:
+                    water_rate_val = float(current_water_rate)
+                    if water_rate_val > 0:
+                        schema_dict[vol.Optional(CONF_WATER_RATE, default=water_rate_val)] = vol.Coerce(float)
+                    else:
+                        schema_dict[vol.Optional(CONF_WATER_RATE)] = vol.Coerce(float)
+                except (ValueError, TypeError):
+                    schema_dict[vol.Optional(CONF_WATER_RATE)] = vol.Coerce(float)
+            else:
+                schema_dict[vol.Optional(CONF_WATER_RATE)] = vol.Coerce(float)
 
         options_schema = vol.Schema(schema_dict)
 
