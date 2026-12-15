@@ -1,6 +1,6 @@
 """Constants for the MyMeter Energy integration (PSE&G, City of Richland WA, and other portals)."""
 
-DOMAIN = "pseg"
+DOMAIN = "richlandwa"
 
 CONF_USERNAME = "username"
 CONF_PASSWORD = "password"

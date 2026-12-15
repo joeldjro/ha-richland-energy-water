@@ -1,6 +1,6 @@
-"""PSEG API Client for Home Assistant.
+"""MyMeter Energy API Client for Home Assistant.
 
-Uses session cookies to communicate directly with a PSEG MySmartEnergy portal (MyMeter platform).
+Uses session cookies to communicate directly with MyMeter (VertexOne) utility portals.
 """
 
 from __future__ import annotations
@@ -233,7 +233,7 @@ class PsegClient:
             self._remember_renewed_cookies()
             return True
         except requests.RequestException as err:
-            raise PsegConnectionError(f"Failed to connect to PSE&G: {err}") from err
+            raise PsegConnectionError(f"Failed to connect to MyMeter portal: {err}") from err
 
     def keep_alive(self, timeout: float = 20) -> None:
         """Make one request so MyMeter does not end the session for being idle.
@@ -252,7 +252,7 @@ class PsegClient:
                 timeout=timeout,
             )
         except requests.RequestException as err:
-            raise PsegConnectionError(f"Failed to connect to PSE&G: {err}") from err
+            raise PsegConnectionError(f"Failed to connect to MyMeter portal: {err}") from err
         if resp.status_code in (401, 403):
             raise PsegAuthError(f"HTTP status {resp.status_code} received from portal")
         if resp.is_redirect and is_login_url(resp.headers.get("Location", "")):

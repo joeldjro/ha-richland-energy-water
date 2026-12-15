@@ -1,6 +1,6 @@
 {
-  "domain": "pseg",
-  "name": "MyMeter Energy (PSE&G & Beyond)",
+  "domain": "richlandwa",
+  "name": "MyMeter Energy — City of Richland WA",
   "after_dependencies": [
     "recorder"
   ],

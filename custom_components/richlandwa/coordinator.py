@@ -1,4 +1,4 @@
-"""DataUpdateCoordinator for the PSE&G Energy integration."""
+"""DataUpdateCoordinator for the MyMeter Energy integration."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ def next_keep_alive_delay() -> float:
 
 
 class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
-    """Class to manage fetching PSE&G energy data from MyMeter."""
+    """Class to manage fetching MyMeter energy data from MyMeter."""
 
     def __init__(
         self,
@@ -183,23 +183,23 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
         )
         if is_cookie_mode:
             msg = (
-                "Your PSE&G browser cookie has expired. "
-                "Please go to **Settings > Devices & Services > PSE&G** and click **Reconfigure** to update your cookie."
+                "Your MyMeter browser cookie has expired. "
+                "Please go to **Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy** and click **Reconfigure** to update your cookie."
             )
         elif addon_offline:
             msg = (
-                "Your PSE&G session has expired and the companion service is not reachable. "
+                "Your MyMeter session has expired and the companion service is not reachable. "
                 "Please verify the companion add-on or Docker container is running, or go to "
-                "**Settings > Devices & Services > PSE&G** and click **Reconfigure** to authenticate with a Browser Session Cookie."
+                "**Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy** and click **Reconfigure** to authenticate with a Browser Session Cookie."
             )
         else:
             msg = (
-                "Your PSE&G session has expired and requires two-factor verification. "
-                "Please go to **Settings > Devices & Services > PSE&G** and click **Reconfigure** to complete sign-in."
+                "Your MyMeter session has expired and requires two-factor verification. "
+                "Please go to **Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy** and click **Reconfigure** to complete sign-in."
             )
         persistent_notification.async_create(
             self.hass,
-            title="PSE&G Authentication Required",
+            title="MyMeter Authentication Required",
             message=msg,
             notification_id=f"pseg_reauth_{entry_id}",
         )
@@ -230,7 +230,7 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
             # Guard against rapid retry hammering and utility account lockout
             now = dt_util.utcnow()
             if self._last_reauth_attempt and (now - self._last_reauth_attempt).total_seconds() < 60:
-                _LOGGER.warning("PSE&G re-authentication cooldown active; skipping automated attempt")
+                _LOGGER.warning("MyMeter re-authentication cooldown active; skipping automated attempt")
                 return ReauthStatus("skipped_cooldown")
 
             if self._reauth_failure_count >= 3:
@@ -373,14 +373,14 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
         # An update or backfill is talking to the portal, which keeps the session alive
         # on its own; waiting would only queue pings behind a long backfill
         if self._portal_lock.locked():
-            _LOGGER.debug("Keep-alive: skipped, the PSE&G portal is already in use")
+            _LOGGER.debug("Keep-alive: skipped, the MyMeter portal is already in use")
             return True
         expired: PsegAuthError | None = None
         async with self._portal_lock:
             try:
                 await self.hass.async_add_executor_job(self.client.keep_alive, timeout)
             except PsegConnectionError as err:
-                _LOGGER.debug("Keep-alive: PSE&G portal not reachable: %s", err)
+                _LOGGER.debug("Keep-alive: MyMeter portal not reachable: %s", err)
                 return False
             except PsegAuthError as err:
                 if self.hass.is_stopping:
@@ -399,7 +399,7 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
         return True
 
     async def _async_update_data(self) -> Dict[str, Any]:
-        """Fetch data from PSE&G."""
+        """Fetch data from MyMeter portal."""
         async with self._portal_lock:
             return await self._async_fetch_and_record()
 
@@ -443,8 +443,8 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
             return data
         except PsegConnectionError as err:
             self.status = "error"
-            _LOGGER.warning("Connection error communicating with PSE&G portal: %s", err)
-            raise UpdateFailed(f"Connection error communicating with PSE&G portal: {err}") from err
+            _LOGGER.warning("Connection error communicating with MyMeter portal: %s", err)
+            raise UpdateFailed(f"Connection error communicating with MyMeter portal: {err}") from err
         except PsegAuthError as err:
             self.auth_required = True
             self.status = "auth_required"
@@ -475,8 +475,8 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                 return data
 
             if reauth_result == "skipped_cooldown":
-                _LOGGER.info("PSE&G re-authentication cooldown active; pausing automated retry")
-                raise UpdateFailed("PSE&G re-authentication cooldown active; temporary pause before retry") from err
+                _LOGGER.info("MyMeter re-authentication cooldown active; pausing automated retry")
+                raise UpdateFailed("MyMeter re-authentication cooldown active; temporary pause before retry") from err
 
             # Silent re-authentication could not complete -> alert user and trigger Reconfigure
             username = self.entry_data.get(CONF_USERNAME)
@@ -488,18 +488,18 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
             self._raise_auth_issues(str(err), addon_offline=addon_offline)
             if is_cookie_mode:
                 raise ConfigEntryAuthFailed(
-                    "PSE&G browser cookie has expired. Please update your cookie under Settings > Devices & Services > PSE&G > Reconfigure."
+                    "MyMeter browser cookie has expired. Please update your cookie under Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy > Reconfigure."
                 ) from err
             if addon_offline:
                 raise ConfigEntryAuthFailed(
-                    "PSE&G companion service is unreachable. Please verify the companion add-on or Docker container is running, or re-authenticate under Settings > Devices & Services > PSE&G > Reconfigure."
+                    "MyMeter companion service is unreachable. Please verify the companion add-on or Docker container is running, or re-authenticate under Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy > Reconfigure."
                 ) from err
             raise ConfigEntryAuthFailed(
-                "Session expired or MFA required. Please re-authenticate under Settings > Devices & Services > PSE&G."
+                "Session expired or MFA required. Please re-authenticate under Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy."
             ) from err
         except Exception as err:
             self.status = "error"
-            raise UpdateFailed(f"Error communicating with PSE&G: {err}") from err
+            raise UpdateFailed(f"Error communicating with MyMeter portal: {err}") from err
 
     async def async_record_statistics(
         self,
@@ -740,11 +740,11 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                 existing_by_id[statistic_id] = normalized_rows
         except Exception as err:
             _LOGGER.error(
-                "Could not read existing PSE&G statistics; backfill was not recorded: %s",
+                "Could not read existing MyMeter statistics; backfill was not recorded: %s",
                 err,
             )
             raise HomeAssistantError(
-                "Could not read existing PSE&G statistics; backfill was not recorded."
+                "Could not read existing MyMeter statistics; backfill was not recorded."
             ) from err
 
         records_to_insert = [
@@ -962,7 +962,7 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
             start_date_str = str(start_date).strip()
 
         _LOGGER.info(
-            "Starting PSE&G historical backfill from %s to %s...",
+            "Starting MyMeter historical backfill from %s to %s...",
             start_date_str,
             end_date_str,
         )
@@ -990,7 +990,7 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                     90,
                 )
             elif reauth_res == "skipped_cooldown":
-                raise HomeAssistantError("PSE&G re-authentication cooldown active; please retry backfill in a moment") from auth_err
+                raise HomeAssistantError("MyMeter re-authentication cooldown active; please retry backfill in a moment") from auth_err
             else:
                 self.auth_required = True
                 self.status = "auth_required"
@@ -1002,18 +1002,18 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                 self._raise_auth_issues(str(auth_err), addon_offline=addon_offline)
                 if is_cookie_mode:
                     raise HomeAssistantError(
-                        "PSE&G session cookie has expired. Please re-authenticate under Settings > Devices & Services > PSE&G > Reconfigure."
+                        "MyMeter session cookie has expired. Please re-authenticate under Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy > Reconfigure."
                     ) from auth_err
                 if addon_offline:
                     raise HomeAssistantError(
-                        "PSE&G companion service is unreachable. Please verify the companion add-on or Docker container is running, or re-authenticate under Settings > Devices & Services > PSE&G > Reconfigure."
+                        "MyMeter companion service is unreachable. Please verify the companion add-on or Docker container is running, or re-authenticate under Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy > Reconfigure."
                     ) from auth_err
                 raise HomeAssistantError(
-                    "Session expired or authentication failed. Please re-authenticate under Settings > Devices & Services > PSE&G."
+                    "Session expired or authentication failed. Please re-authenticate under Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy."
                 ) from auth_err
 
         if not records:
-            _LOGGER.warning("No historical records returned from PSE&G for %s to %s", start_date_str, end_date_str)
+            _LOGGER.warning("No historical records returned from MyMeter for %s to %s", start_date_str, end_date_str)
             return 0
 
         inserted_count = await self.async_record_statistics(records, is_backfill=True)
@@ -1032,5 +1032,5 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                 self._last_valid_data["previous_cost"] = prev_record["cost"]
             self.async_set_updated_data(self._last_valid_data)
 
-        _LOGGER.info("Completed PSE&G backfill: daily statistics imported: %d", inserted_count)
+        _LOGGER.info("Completed MyMeter backfill: daily statistics imported: %d", inserted_count)
         return inserted_count

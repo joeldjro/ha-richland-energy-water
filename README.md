@@ -73,11 +73,11 @@ Home Assistant integration for **MyMeter** (VertexOne) utility portals. This for
 
 ## Installation
 
-### HACS (Custom Repository)
+### Marketplace (Custom Repository)
 
 Until this fork is merged into the upstream integration:
 
-1. In Home Assistant, go to **HACS → Integrations → ⋮ → Custom Repositories**
+1. In Home Assistant, go to **Marketplace → Integrations → ⋮ → Custom Repositories**
 2. Add: `https://github.com/joeldjro/ha-richland-energy-water`
 3. Category: **Integration**
 4. Click **Download** on "MyMeter Energy"
