@@ -1,0 +1,23 @@
+{
+  "domain": "richlandwa",
+  "name": "MyMeter Energy — City of Richland WA",
+  "after_dependencies": [
+    "recorder"
+  ],
+  "codeowners": [
+    "@sidprax"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "frontend",
+    "http"
+  ],
+  "documentation": "https://github.com/sidprax/ha-pseg",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/sidprax/ha-pseg/issues",
+  "requirements": [
+    "beautifulsoup4>=4.11.0"
+  ],
+  "version": "1.2.2"
+}

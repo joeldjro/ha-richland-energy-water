@@ -1,204 +1,190 @@
-# City of Richland, WA Energy and Water for Home Assistant -- UNDER CONSTRUCTION
+# MyMeter Energy — City of Richland WA Fork
 
-[![HACS Default](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/default)
-[![GitHub Release](https://img.shields.io/github/v/release/sidprax/ha-pseg)](https://github.com/sidprax/ha-pseg/releases)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Validate with hassfest](https://github.com/sidprax/ha-pseg/actions/workflows/hassfest.yaml/badge.svg)](https://github.com/sidprax/ha-pseg/actions/workflows/hassfest.yaml)
-[![HACS Action](https://github.com/sidprax/ha-pseg/actions/workflows/hacs.yaml/badge.svg)](https://github.com/sidprax/ha-pseg/actions/workflows/hacs.yaml)
+[![GitHub Release](https://img.shields.io/github/v/release/joeldjro/ha-richland-energy-water)](https://github.com/joeldjro/ha-richland-energy-water/releases)
 
-Home Assistant integration for City of Richland, Washington. Retrieves daily electric meter readings, costs, and historical energy trends directly from the City of Richland MyMeter portal.
+> **This is a fork of [sidprax/ha-pseg](https://github.com/sidprax/ha-pseg)** that adds support for the **City of Richland, Washington** utility portal — including both **electricity and water** readings. A pull request to merge this work into the upstream integration is in progress.
 
-Includes a built-in Lovelace card with 7-day and 14-day history views, kWh / cost, and CCF / cost switching.
-
-![City of Richland]
-
-## Features
-
-- **Daily Smart Meter Readings**: Captures daily electricity usage (`sensor.pseg_electricity_consumption`). On PSE&G NJ accounts that also have gas, the electric service is selected before each fetch, so viewing gas in the browser does not change what the integration reads.
-- **Actual & Estimated Cost Tracking**: Queries actual dollar billing from the portal alongside kWh consumption (`sensor.pseg_electricity_cost`), exposing both exact portal billing and derived estimates.
-- **Dynamic 7-Day Average Rate Derivation**: Automatically calculates your effective electric rate (`$/kWh`) from the weighted average of the latest 7 days where both actual cost and kWh are reported by the portal. You can also supply a custom fixed rate in integration options as an override, or fall back to the default rate (`$0.247/kWh`).
-- **Home Assistant Energy Dashboard**: Native Long-Term Statistics (LTS) support for electricity consumption and cost tracking.
-- **Historical Backfill**: Built-in action (`pseg.backfill_history`) to backfill up to 2 years of historical daily usage and billing cost directly into Home Assistant Energy statistics.
-- **Outdoor Temperature**: Records daily low, average, and high temperatures reported alongside meter readings (`sensor.pseg_outdoor_temperature`).
-- **14-Day History**: Provides 14 days of interval usage and cost data in entity state attributes for local charting.
-- **Manual Refresh**: Includes a refresh button (`button.pseg_refresh_data`) to trigger an immediate data fetch.
-- **Auto-Registered Lovelace Card**: Bundles `pseg-energy-card` automatically registered into frontend resources and ready to add from the card picker.
-- **Diagnostics Download**: Download a debug file with cookies, passwords, and account details removed, ready to attach to an issue. See [Reporting a Problem](#reporting-a-problem).
-
-## Authentication Methods
-
-PSE&G provides electric smart meter interval data and billing cost details through its MySmartEnergy portal ([mysmartenergy.nj.pseg.com](https://mysmartenergy.nj.pseg.com/)), powered by the MyMeter platform.
-
-Depending on your Home Assistant installation type and whether you prefer running background services or keeping your setup lightweight, the integration supports four authentication methods:
-
-### Comparison
-
-| Method | Recommended For | Add-on Needed? | 2FA / OTP Prompts | Cookie Lifespan | Automated Renewal | Initial Setup Effort |
-|---|---|---|---|---|---|---|
-| [Option 2: Direct MyMeter Automated Sign-In (Recommended)](docs/authentication.md#option-2-direct-mymeter-automated-sign-in-recommended-with-add-on) | **Recommended**. Fully automated hands-off background renewal with zero 2FA prompts. | Yes ([Auth Add-on](https://github.com/sidprax/ha-pseg-auth-addon)) | None | Auto-renewed | Fully automated and silent | Low (one-time email invite) |
-| [Option 1: Direct MyMeter Browser Cookie](docs/authentication.md#option-1-direct-mymeter-browser-cookie-manual-no-add-on) | Users who prefer not running any companion add-on and don't mind periodic manual cookie re-entry. | No | None | Kept alive while Home Assistant runs (expires after several minutes without requests if Home Assistant is offline) | Manual re-paste on expiration | Low (one-time email invite) |
-| [Option 3: Primary PSE&G Account Automated Sign-In](docs/authentication.md#option-3-primary-pseg-account-automated-sign-in-with-add-on-okta-2fa) | Users who prefer using their existing `pseg.com` login and don't mind entering SMS/Email OTP codes. | Yes ([Auth Add-on](https://github.com/sidprax/ha-pseg-auth-addon)) | SMS or Email OTP on setup and renewal | Auto-renewed | Requires OTP entry when prompted | Very Low (uses existing login) |
-| [Option 4: Primary PSE&G Account Session Cookie](docs/authentication.md#option-4-primary-pseg-account-session-cookie-manual-no-add-on) | Quick testing or users who only want to use their primary account without installing the companion add-on. | No | None (handled during browser login) | Kept alive while Home Assistant runs (expires after several minutes without requests if Home Assistant is offline) | Manual re-paste on expiration | Very Low (copy from browser DevTools) |
-
-For detailed step-by-step instructions, screenshots, and tradeoffs for each option, see the [Authentication Guide](docs/authentication.md).
-
-### Other MyMeter Utilities & Testers Wanted
-
-While this integration originated for PSE&G New Jersey, the underlying portal platform is **MyMeter** (VertexOne), which powers customer energy portals for multiple investor-owned, municipal, and cooperative utilities across North America (such as PSEG Long Island, Madison Gas & Electric, Silicon Valley Power, and municipal water/electric providers).
-
-The long-term goal is to make both this integration and the companion add-on work with any public MyMeter instance:
-
-- **Currently Supported**:
-  - **PSE&G New Jersey**: Full support across all four authentication methods.
-  - **PSEG Long Island (Experimental)**: Supported via manual browser cookie.
-- **Help Test Other Utilities**:
-  If you use PSEG Long Island or another utility powered by MyMeter (electric, gas, or water) and are interested in helping test or expand support, please [open an issue](https://github.com/sidprax/ha-pseg/issues) or comment on [#2](https://github.com/sidprax/ha-pseg/issues/2).
-
-> [!NOTE]
-> While the integration domain and companion add-on keep the `pseg` identifier for backwards compatibility with existing setups, the integration is intended to support all public MyMeter instances.
+Home Assistant integration for **MyMeter** (VertexOne) utility portals. This fork extends the original PSE&G integration to support the City of Richland's [MyMeter portal](https://myaccount.richlandwa.gov), which uses the same underlying platform but serves both electric smart meter readings and water usage (CCF) to Richland, WA residential and commercial customers.
 
 ---
 
-## Architecture & Dependencies
+## What's New in This Fork
 
-This project follows a clean **two-component architecture** to keep the core Home Assistant installation lightweight while enabling automated portal sign-in:
+| Feature | Status |
+|---|---|
+| City of Richland WA portal support | ✅ Added |
+| Water consumption sensor (CCF) | ✅ Added |
+| Water cost sensor ($/CCF) | ✅ Added |
+| Water Long-Term Statistics (LTS) | ✅ Added |
+| Water rate configuration option | ✅ Added |
+| Portal-aware Pacific timezone support | ✅ Fixed |
+| Per-portal electric rate defaults | ✅ Added |
+| PSE&G NJ and Long Island portals | ✅ Preserved (no regression) |
 
-| Component | Responsibility | Repository / Install | Dependencies |
+---
+
+## Supported Portals
+
+| Portal | URL | Electric | Water | Gas | Auth |
+|---|---|---|---|---|---|
+| PSE&G New Jersey | [mysmartenergy.nj.pseg.com](https://mysmartenergy.nj.pseg.com) | ✅ | — | ✅ | Automated or Cookie |
+| PSEG Long Island _(experimental)_ | [mysmartenergy.psegliny.com](https://mysmartenergy.psegliny.com) | ✅ | — | — | Cookie only |
+| City of Richland WA _(experimental)_ | [myaccount.richlandwa.gov](https://myaccount.richlandwa.gov) | ✅ | ✅ | — | Cookie only |
+
+> **Note:** Any portal marked _experimental_ relies on a manually exported browser cookie for authentication. The automated add-on is only supported for PSE&G New Jersey.
+
+---
+
+## Features
+
+- **Daily Smart Meter Readings** — Electricity usage in kWh (`sensor.pseg_electricity_consumption`).
+- **Daily Water Readings** _(Richland WA only)_ — Water usage in CCF (`sensor.pseg_water_consumption`).
+- **Cost Tracking** — Estimated daily electric and water costs in USD (`sensor.pseg_electricity_cost`, `sensor.pseg_water_cost`).
+- **Dynamic Rate Derivation** — Automatically derives your effective electric rate from the portal's 7-day rolling average cost/kWh. Override with a custom rate in Options.
+- **Water Rate Configuration** — Set your water rate ($/CCF) in Options for cost estimates. Defaults to Richland's current combined rate.
+- **Home Assistant Energy Dashboard** — Native Long-Term Statistics (LTS) for electricity and water.
+- **Historical Backfill** — Action (`pseg.backfill_history`) to import up to 2 years of history into HA Energy statistics.
+- **14-Day History** — Full 14-day daily usage + cost breakdown in entity attributes for custom Lovelace charts.
+- **Outdoor Temperature** — Daily high/low/average from the portal (`sensor.pseg_outdoor_temperature`).
+- **Manual Refresh** — Button entity (`button.pseg_refresh_data`) to trigger an on-demand fetch.
+- **Lovelace Energy Card** — Bundled `pseg-energy-card` auto-registered as a frontend resource.
+- **State Restoration** — Sensors survive restarts and remain available during reauth without going unavailable.
+
+---
+
+## Sensors
+
+| Entity ID | Name | Unit | Notes |
 |---|---|---|---|
-| **PSE&G Integration** | Fetches hourly/daily usage & cost data from the MySmartEnergy portal; exposes sensors, buttons, and dashboard cards. | This repository (`sidprax/ha-pseg`) via HACS | `beautifulsoup4` (installed automatically by HA Core). Zero external system packages required. |
-| **PSE&G Auth Companion Add-on** | *Optional companion service.* Runs an isolated headless browser to automate MyMeter or Okta portal authentication, handle reCAPTCHA challenges, and coordinate sign-in. | [`sidprax/ha-pseg-auth-addon`](https://github.com/sidprax/ha-pseg-auth-addon) via HA Add-on Store | Packaged inside its own Docker container: Chromium, ChromeDriver, FFmpeg, Selenium, and SpeechRecognition. Does not bloat or affect HA Core. |
-| **Browser Cookie** | Direct manual authentication without running any companion service. | Built-in | Zero external dependencies. Works on any installation type. |
+| `sensor.pseg_electricity_consumption` | Electricity Consumption | kWh | Latest daily reading |
+| `sensor.pseg_electricity_cost` | Electricity Cost | USD | Estimated or exact from portal |
+| `sensor.pseg_water_consumption` | Water Consumption | CCF | Richland WA only |
+| `sensor.pseg_water_cost` | Water Cost | USD | Richland WA only, estimated |
+| `sensor.pseg_outdoor_temperature` | Outdoor Temperature | °F | From portal alongside readings |
+| `sensor.pseg_latest_reading_date` | Latest Reading Date | — | Date of most recent data point |
+| `sensor.pseg_next_update` | Next Update | timestamp | Scheduled next fetch |
+| `sensor.pseg_connection_status` | Connection Status | — | connected / auth_required / error |
+| `sensor.pseg_meter_id` | Meter ID | — | Meter label from portal |
+
+> **Data lag:** The City of Richland portal typically shows readings with a 1–2 day delay (e.g. Monday's data may not appear until Wednesday). This is a portal limitation, not an integration issue.
+
+---
 
 ## Installation
 
-### Step 1: Install the Integration
+### Marketplace (Custom Repository)
 
-#### Via HACS (Recommended)
+Until this fork is merged into the upstream integration:
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=sidprax&repository=ha-pseg&category=integration)
+1. In Home Assistant, go to **Marketplace → Integrations → ⋮ → Custom Repositories**
+2. Add: `https://github.com/joeldjro/ha-richland-energy-water`
+3. Category: **Integration**
+4. Click **Download** on "MyMeter Energy"
+5. Restart Home Assistant
 
-1. In Home Assistant, open **HACS** > **Integrations**.
-2. Click the **+ Explore & Download Repositories** button (or search bar).
-3. Search for **PSE&G Energy (New Jersey)**.
-4. Click **Download**, then restart Home Assistant.
+### Manual
 
-<details>
-<summary><b>Custom Repository Fallback (If not yet visible in search index)</b></summary>
+1. Copy the `custom_components/pseg/` folder into your HA `config/custom_components/` directory
+2. Restart Home Assistant
 
-*(It can take up to 8 hours for newly merged default repositories to sync across all HACS instances. If you do not see it in search yet, you can add it directly:)*
-
-1. In Home Assistant, open **HACS** > **Integrations**.
-2. Click the three dots in the top right and select **Custom repositories**.
-3. Add the repository:
-   ```text
-   https://github.com/sidprax/ha-pseg
-   ```
-4. Set category to **Integration** and click **Add**.
-5. Find **PSE&G Energy (New Jersey)**, click **Download**, and restart Home Assistant.
-</details>
-
-#### Manual Installation
-
-1. Copy the `custom_components/pseg` directory to your Home Assistant `config/custom_components/` folder.
-2. Restart Home Assistant.
-
-### Step 2 (Optional): Install the Companion Add-on (For Automated Sign-In)
-
-If you are connecting via **Option 1 (Direct MyMeter Browser Cookie)** or **Option 4 (Session Cookie)**, skip this step entirely.
-
-This companion add-on is required for automated headless sign-in (**Option 2 (Recommended)** or **Option 3**):
-
-1. Add the companion add-on repository to Home Assistant:
-
-   [![Open your Home Assistant instance and show the add add-on repository dialog with a specific repository URL pre-filled.](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2Fsidprax%2Fha-pseg-auth-addon)
-
-   *Or manually: Go to **Settings** > **Add-ons** > **Add-on Store** > three dots (top right) > **Repositories** > add `https://github.com/sidprax/ha-pseg-auth-addon`.*
-2. In the Add-on Store, find **PSE&G Auth Companion**, click **Install**, and **Start**.
-3. Enable **Start on boot** and **Watchdog**.
+---
 
 ## Configuration
 
-1. In Home Assistant, go to **Settings** > **Devices & Services** > **Add Integration**.
-2. Search for **PSE&G Energy (New Jersey)**.
-3. Select your portal: **PSE&G New Jersey** (default) or **PSEG Long Island (experimental)**. Long Island supports only a pasted browser cookie, see [PSEG Long Island (Experimental)](docs/authentication.md#pseg-long-island-experimental).
-4. Select your preferred authentication method from the menu:
-   - **Automated Sign-In: Direct MyMeter (Recommended, Zero 2FA)**
-   - **Persistent Browser Cookie: Direct MyMeter (Manual, No Add-on)**
-   - **Automated Sign-In: Primary PSE&G Account (Okta 2FA)**
-   - **Session Browser Cookie: Primary PSE&G Account**
-5. Follow the on-screen prompts for your selected method and click **Submit**.
+### Step 1 — Add the Integration
 
-## Home Assistant Energy Dashboard
+**Settings → Devices & Services → Add Integration → "MyMeter Energy"**
 
-The integration natively publishes official Home Assistant External Statistics for both electricity consumption and cost:
+Select **City of Richland WA** as your portal, then choose **Browser Cookie** as the authentication method.
 
-1. In Home Assistant, navigate to **Settings** > **Dashboards** > **Energy**.
-2. Under **Electricity Grid**, click **Add Consumption**.
-3. In the statistic dropdown, select **PSE&G Electricity Consumption** (`pseg:electricity_consumption`).
-4. Select **Track costs for this energy consumption** > **Use an entity with total energy costs** and select **PSE&G Electricity Cost** (`pseg:electricity_cost`).
-5. Click **Save**.
+### Step 2 — Get Your Session Cookie
 
-The Energy Dashboard will automatically display your electric usage and actual billing costs with hourly resolution for recent days and daily trends across the full backfill range.
+The Richland portal does not support automated sign-in, so you need to export your session cookie from a browser:
 
-## Historical Backfill
+1. Sign in to [myaccount.richlandwa.gov](https://myaccount.richlandwa.gov) in your browser
+2. Open **DevTools** (F12) → **Application** (Chrome) or **Storage** (Firefox) → **Cookies**
+3. Find the domain `myaccount.richlandwa.gov`
+4. Copy the full value of the `ASP.NET_SessionId` cookie (and `__RequestVerificationToken` if present)
+5. Alternatively, use a browser extension like **EditThisCookie** or **Cookie-Editor** to export all cookies as a header string
 
-To backfill historical usage data from the PSE&G portal into Home Assistant Long-Term Statistics:
+> **Tip:** Paste the entire cookie header string (all cookies joined with `; `) into the integration setup. The integration stores it and refreshes its own session from there.
 
-1. In Home Assistant, navigate to **Developer Tools** > **Actions** (or **Services**).
-2. Select the `pseg.backfill_history` action.
-3. (Optional) Provide a `start_date` and `end_date` (format: `YYYY-MM-DD`). If omitted, it defaults to backfilling the last 2 years of daily data up to today.
-4. Click **Perform action**.
+### Step 3 — Options
 
-Example action YAML:
+After setup, configure these options in **Settings → Devices & Services → MyMeter Energy → Configure**:
 
-```yaml
-action: pseg.backfill_history
-data:
-  start_date: "2024-01-01"
-  end_date: "2026-10-19"
-```
+| Option | Description | Default |
+|---|---|---|
+| **Electricity Rate ($/kWh)** | Custom electric rate override. Leave blank to use the auto-derived 7-day average from the portal. | Auto (Richland ~$0.1085/kWh) |
+| **Water Rate ($/CCF)** | Rate used to estimate water cost. Richland's residential combined rate. | $0.85/CCF |
+| **Keep-Alive** | Ping the portal every few minutes to keep the session alive between fetches. | On |
+| **Auth Server URL** | URL of the PSE&G companion add-on (PSE&G NJ only). Not used for Richland. | — |
 
-## Lovelace Card
+---
 
-The integration registers `pseg-energy-card` automatically. Add it to any dashboard:
+## Energy Dashboard
 
-```yaml
-type: custom:pseg-energy-card
-entity: sensor.pseg_electricity_consumption
-```
+The integration registers **Long-Term Statistics** automatically:
 
-### Options
+| Statistic ID | Measures | Unit |
+|---|---|---|
+| `pseg:electricity_consumption` | kWh consumed | kWh |
+| `pseg:electricity_cost` | Electric cost | USD |
+| `pseg:water_consumption` | ft³ consumed (1 CCF = 100 ft³) | ft³ |
+| `pseg:water_cost` | Water cost | USD |
 
-| Option | Type | Default | Description |
-|---|---|---|---|
-| `entity` | string | `sensor.pseg_electricity_consumption` | Primary consumption entity |
-| `toggle_entity` | string | `input_boolean.pseg_display_dollars` | Optional helper entity to switch between kWh and dollar view |
-| `range_toggle_entity` | string | `input_boolean.pseg_chart_14d` | Optional helper entity to switch between 7-day and 14-day chart view |
-| `show_next_update` | boolean | `false` | Display the next scheduled fetch timestamp beside the meter label |
-| `connection_status_entity` | string | same account as `entity` | Connection status sensor for the sign-in warning. By default the card uses the one from the same account as `entity`, so with two accounts each card shows its own status. |
-| `next_update_entity` | string | same account as `entity` | Next update sensor for `show_next_update`. Defaults to the one from the same account as `entity`. |
-| `popup_hash` | string | `null` | URL hash to open a custom popup card on tap. When omitted, tapping opens the standard entity dialog. |
+Add these to the **Energy Dashboard** under **Electricity Grid → Electricity imported** and **Water → Water consumed**.
 
-## Entities Provided
+> HA's Energy Dashboard expects water in **liters or gallons** natively — use the `pseg:water_consumption` statistic with a unit helper or the custom card for CCF-based tracking.
 
-- `sensor.pseg_electricity_consumption`: Latest daily electric usage in kWh (contains `history_14d` and daily stats)
-- `sensor.pseg_electricity_cost`: Latest daily electricity cost in USD (with `rate_applied`, `rate_source`, `rate_7d_avg`, and `is_exact_portal_cost` attributes)
-- `sensor.pseg_meter_id`: Meter serial number and service classification
-- `sensor.pseg_latest_reading_date`: Date of the most recent recorded reading
-- `sensor.pseg_outdoor_temperature`: Recorded low, average, and high temperatures
-- `sensor.pseg_next_update`: Timestamp of the next scheduled polling attempt
-- `button.pseg_refresh_data`: Button to trigger an immediate portal sync
+### Backfilling History
+
+To import historical data (up to 2 years):
+
+**Developer Tools → Actions → `pseg.backfill_history`**
+
+---
+
+## Relationship to Upstream
+
+This fork is based on **[sidprax/ha-pseg](https://github.com/sidprax/ha-pseg)** (v1.2.1) and extends it to support any MyMeter portal that offers water service. The changes are designed to be backward-compatible with existing PSE&G NJ installs:
+
+- The integration `domain` and component folder remain `pseg` — no migration needed
+- Existing PSE&G NJ entity IDs (`sensor.pseg_*`) are unchanged
+- Water sensors only appear for portals with a configured water service type (Richland WA currently)
+- Portal timezone is now resolved per-portal (Pacific for Richland, Eastern for NJ/LI)
+
+A pull request to upstream is in progress. Once merged, users of the official `ha-pseg` integration will gain City of Richland WA support through the standard HACS release.
+
+---
+
+## Known Limitations
+
+- **Cookie expiry:** Browser cookies expire (typically 30–90 days). When the session expires, the `sensor.pseg_connection_status` sensor will show `auth_required` and HA will notify you to re-authenticate via **Settings → Devices & Services → MyMeter Energy → Reconfigure**.
+- **Data lag:** Richland's portal posts readings 1–2 days after the meter date.
+- **Water cost is estimated:** The portal does not return an exact water bill amount the way it does for electricity on some portals. Cost is calculated as `CCF × configured_rate`.
+- **No gas support for Richland:** Richland's gas service (if applicable) is not available through the MyMeter portal.
+
+---
 
 ## Reporting a Problem
 
-If something isn't working, attach a diagnostics file to your [GitHub issue](https://github.com/sidprax/ha-pseg/issues):
+1. Enable debug logging in `configuration.yaml`:
+   ```yaml
+   logger:
+     logs:
+       custom_components.pseg: debug
+   ```
+2. Download the diagnostics file: **Settings → Devices & Services → MyMeter Energy → ⋮ → Download Diagnostics** (cookies and passwords are automatically stripped)
+3. Open an issue at [joeldjro/ha-richland-energy-water](https://github.com/joeldjro/ha-richland-energy-water/issues) with the diagnostics attached
 
-1. Go to **Settings > Devices & Services** and open **PSE&G Energy**.
-2. Open the menu (three dots) on your entry and select **Download diagnostics**.
-3. Attach the downloaded file to the issue.
-
-The file shows the connection status, sign-in method, whether keep-alive is on, update times, which cookies are present, and your latest readings. Cookie values, passwords, MFA codes, your username, and the meter name are removed, and the add-on address keeps only its host and port. Please still look the file over before posting it.
+---
 
 ## License
 
-MIT
+MIT — same as the upstream [sidprax/ha-pseg](https://github.com/sidprax/ha-pseg). See [LICENSE](LICENSE).
+
+---
+
+_Fork maintained by [@joeldjro](https://github.com/joeldjro). Based on [sidprax/ha-pseg](https://github.com/sidprax/ha-pseg). Pull request to upstream in progress._

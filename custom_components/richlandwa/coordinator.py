@@ -1,4 +1,4 @@
-"""DataUpdateCoordinator for the PSE&G Energy integration."""
+"""DataUpdateCoordinator for the MyMeter Energy integration."""
 
 from __future__ import annotations
 
@@ -37,9 +37,11 @@ from .const import (
     CONF_KEEP_ALIVE,
     CONF_PASSWORD,
     CONF_USERNAME,
+    CONF_WATER_RATE,
     DEFAULT_AUTH_SERVER_URL,
     DEFAULT_ELECTRIC_RATE,
     DEFAULT_SCAN_INTERVAL_HOURS,
+    DEFAULT_WATER_RATE,
     DOMAIN,
     KEEPALIVE_MAX_SECONDS,
     KEEPALIVE_MIN_SECONDS,
@@ -88,7 +90,7 @@ def next_keep_alive_delay() -> float:
 
 
 class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
-    """Class to manage fetching PSE&G energy data from MyMeter."""
+    """Class to manage fetching MyMeter energy data from MyMeter."""
 
     def __init__(
         self,
@@ -133,6 +135,19 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
         self.rate_7d_avg: Optional[float] = None
         self.days_used_for_rate: int = 0
 
+        # Resolve optional water rate override
+        water_rate = None
+        if config_entry and config_entry.options.get(CONF_WATER_RATE) is not None:
+            water_rate = config_entry.options.get(CONF_WATER_RATE)
+        elif entry_data.get(CONF_WATER_RATE) is not None:
+            water_rate = entry_data.get(CONF_WATER_RATE)
+        try:
+            self.user_configured_water_rate = float(water_rate) if water_rate is not None and float(water_rate) > 0 else None
+        except (ValueError, TypeError):
+            self.user_configured_water_rate = None
+        self.client.user_configured_water_rate = self.user_configured_water_rate
+        self.effective_water_rate = self.user_configured_water_rate or DEFAULT_WATER_RATE
+
         super().__init__(
             hass,
             _LOGGER,
@@ -168,23 +183,23 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
         )
         if is_cookie_mode:
             msg = (
-                "Your PSE&G browser cookie has expired. "
-                "Please go to **Settings > Devices & Services > PSE&G** and click **Reconfigure** to update your cookie."
+                "Your MyMeter browser cookie has expired. "
+                "Please go to **Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy** and click **Reconfigure** to update your cookie."
             )
         elif addon_offline:
             msg = (
-                "Your PSE&G session has expired and the companion service is not reachable. "
+                "Your MyMeter session has expired and the companion service is not reachable. "
                 "Please verify the companion add-on or Docker container is running, or go to "
-                "**Settings > Devices & Services > PSE&G** and click **Reconfigure** to authenticate with a Browser Session Cookie."
+                "**Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy** and click **Reconfigure** to authenticate with a Browser Session Cookie."
             )
         else:
             msg = (
-                "Your PSE&G session has expired and requires two-factor verification. "
-                "Please go to **Settings > Devices & Services > PSE&G** and click **Reconfigure** to complete sign-in."
+                "Your MyMeter session has expired and requires two-factor verification. "
+                "Please go to **Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy** and click **Reconfigure** to complete sign-in."
             )
         persistent_notification.async_create(
             self.hass,
-            title="PSE&G Authentication Required",
+            title="MyMeter Authentication Required",
             message=msg,
             notification_id=f"pseg_reauth_{entry_id}",
         )
@@ -215,7 +230,7 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
             # Guard against rapid retry hammering and utility account lockout
             now = dt_util.utcnow()
             if self._last_reauth_attempt and (now - self._last_reauth_attempt).total_seconds() < 60:
-                _LOGGER.warning("PSE&G re-authentication cooldown active; skipping automated attempt")
+                _LOGGER.warning("MyMeter re-authentication cooldown active; skipping automated attempt")
                 return ReauthStatus("skipped_cooldown")
 
             if self._reauth_failure_count >= 3:
@@ -358,14 +373,14 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
         # An update or backfill is talking to the portal, which keeps the session alive
         # on its own; waiting would only queue pings behind a long backfill
         if self._portal_lock.locked():
-            _LOGGER.debug("Keep-alive: skipped, the PSE&G portal is already in use")
+            _LOGGER.debug("Keep-alive: skipped, the MyMeter portal is already in use")
             return True
         expired: PsegAuthError | None = None
         async with self._portal_lock:
             try:
                 await self.hass.async_add_executor_job(self.client.keep_alive, timeout)
             except PsegConnectionError as err:
-                _LOGGER.debug("Keep-alive: PSE&G portal not reachable: %s", err)
+                _LOGGER.debug("Keep-alive: MyMeter portal not reachable: %s", err)
                 return False
             except PsegAuthError as err:
                 if self.hass.is_stopping:
@@ -384,7 +399,7 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
         return True
 
     async def _async_update_data(self) -> Dict[str, Any]:
-        """Fetch data from PSE&G."""
+        """Fetch data from MyMeter portal."""
         async with self._portal_lock:
             return await self._async_fetch_and_record()
 
@@ -394,6 +409,18 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
             data = await self.hass.async_add_executor_job(
                 self.client.fetch_energy_data, 14
             )
+            # Fetch water data when this portal supports it (e.g. Richland WA).
+            # Returns None for PSE&G NJ/LI which have gas instead of water.
+            water_data = await self.hass.async_add_executor_job(
+                self.client.fetch_water_data, 14
+            )
+            if water_data:
+                data["water"] = water_data
+                self.effective_water_rate = water_data.get("effective_water_rate", self.effective_water_rate)
+                try:
+                    await self.async_record_water_statistics(water_data.get("history_14d_water", []))
+                except Exception as stat_err:
+                    _LOGGER.warning("Could not record water statistics into LTS: %s", stat_err)
             records = data.get("hourly_records") or data.get("history_14d")
             if records:
                 try:
@@ -416,8 +443,8 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
             return data
         except PsegConnectionError as err:
             self.status = "error"
-            _LOGGER.warning("Connection error communicating with PSE&G portal: %s", err)
-            raise UpdateFailed(f"Connection error communicating with PSE&G portal: {err}") from err
+            _LOGGER.warning("Connection error communicating with MyMeter portal: %s", err)
+            raise UpdateFailed(f"Connection error communicating with MyMeter portal: {err}") from err
         except PsegAuthError as err:
             self.auth_required = True
             self.status = "auth_required"
@@ -448,8 +475,8 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                 return data
 
             if reauth_result == "skipped_cooldown":
-                _LOGGER.info("PSE&G re-authentication cooldown active; pausing automated retry")
-                raise UpdateFailed("PSE&G re-authentication cooldown active; temporary pause before retry") from err
+                _LOGGER.info("MyMeter re-authentication cooldown active; pausing automated retry")
+                raise UpdateFailed("MyMeter re-authentication cooldown active; temporary pause before retry") from err
 
             # Silent re-authentication could not complete -> alert user and trigger Reconfigure
             username = self.entry_data.get(CONF_USERNAME)
@@ -461,18 +488,18 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
             self._raise_auth_issues(str(err), addon_offline=addon_offline)
             if is_cookie_mode:
                 raise ConfigEntryAuthFailed(
-                    "PSE&G browser cookie has expired. Please update your cookie under Settings > Devices & Services > PSE&G > Reconfigure."
+                    "MyMeter browser cookie has expired. Please update your cookie under Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy > Reconfigure."
                 ) from err
             if addon_offline:
                 raise ConfigEntryAuthFailed(
-                    "PSE&G companion service is unreachable. Please verify the companion add-on or Docker container is running, or re-authenticate under Settings > Devices & Services > PSE&G > Reconfigure."
+                    "MyMeter companion service is unreachable. Please verify the companion add-on or Docker container is running, or re-authenticate under Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy > Reconfigure."
                 ) from err
             raise ConfigEntryAuthFailed(
-                "Session expired or MFA required. Please re-authenticate under Settings > Devices & Services > PSE&G."
+                "Session expired or MFA required. Please re-authenticate under Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy."
             ) from err
         except Exception as err:
             self.status = "error"
-            raise UpdateFailed(f"Error communicating with PSE&G: {err}") from err
+            raise UpdateFailed(f"Error communicating with MyMeter portal: {err}") from err
 
     async def async_record_statistics(
         self,
@@ -518,7 +545,7 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
             "has_sum": True,
             "mean_type": 0,
             "unit_class": "energy",
-            "name": "PSE&G Electricity Consumption",
+            "name": "Electricity Consumption",
             "source": DOMAIN,
             "statistic_id": consumption_id,
             "unit_of_measurement": "kWh",
@@ -529,7 +556,7 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
             "has_sum": True,
             "mean_type": 0,
             "unit_class": None,
-            "name": "PSE&G Electricity Cost",
+            "name": "Electricity Cost",
             "source": DOMAIN,
             "statistic_id": cost_id,
             "unit_of_measurement": "USD",
@@ -713,11 +740,11 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                 existing_by_id[statistic_id] = normalized_rows
         except Exception as err:
             _LOGGER.error(
-                "Could not read existing PSE&G statistics; backfill was not recorded: %s",
+                "Could not read existing MyMeter statistics; backfill was not recorded: %s",
                 err,
             )
             raise HomeAssistantError(
-                "Could not read existing PSE&G statistics; backfill was not recorded."
+                "Could not read existing MyMeter statistics; backfill was not recorded."
             ) from err
 
         records_to_insert = [
@@ -783,6 +810,126 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
         async_add_external_statistics(self.hass, cost_meta, cost_stats)
         return len(records_to_insert)
 
+
+    async def async_record_water_statistics(
+        self,
+        records: list[dict[str, Any]],
+    ) -> int:
+        """Import water usage statistics and return the number of records inserted."""
+        if not records:
+            return 0
+
+        tz = dt_util.get_time_zone(self.hass.config.time_zone)
+
+        # Normalize to UTC datetime and CCF/cost floats
+        normalized: list[dict] = []
+        for r in records:
+            if "date" in r and r["date"] and r["date"] != "None":
+                try:
+                    local_dt = datetime.strptime(r["date"], "%Y-%m-%d").replace(tzinfo=tz)
+                    start_dt = dt_util.as_utc(local_dt)
+                    normalized.append({
+                        "start": start_dt,
+                        "ccf": float(r.get("ccf") or 0.0),
+                        "cost": float(r.get("cost") or 0.0),
+                    })
+                except Exception:
+                    continue
+
+        if not normalized:
+            return 0
+
+        sorted_records = sorted(normalized, key=lambda x: x["start"])
+
+        consumption_id = f"{DOMAIN}:water_consumption"
+        cost_id = f"{DOMAIN}:water_cost"
+
+        consumption_meta: StatisticMetaData = {
+            "has_mean": False,
+            "has_sum": True,
+            "mean_type": 0,
+            "unit_class": "volume",
+            "name": "Water Consumption",
+            "source": DOMAIN,
+            "statistic_id": consumption_id,
+            "unit_of_measurement": "ft³",  # HA uses ft³; 1 CCF = 100 ft³
+        }
+
+        cost_meta: StatisticMetaData = {
+            "has_mean": False,
+            "has_sum": True,
+            "mean_type": 0,
+            "unit_class": None,
+            "name": "Water Cost",
+            "source": DOMAIN,
+            "statistic_id": cost_id,
+            "unit_of_measurement": "USD",
+        }
+
+        # Incremental append: check last recorded stat start
+        last_stat_start_dt: Optional[datetime] = None
+        last_ccf_sum = 0.0
+        last_cost_sum = 0.0
+        try:
+            last_stats = await get_instance(self.hass).async_add_executor_job(
+                get_last_statistics, self.hass, 1, consumption_id, True, {"sum", "start"},
+            )
+            if consumption_id in last_stats and last_stats[consumption_id]:
+                last_stat = last_stats[consumption_id][0]
+                stat_start = last_stat.get("start")
+                if isinstance(stat_start, (int, float)):
+                    last_stat_start_dt = datetime.fromtimestamp(stat_start, tz=dt_util.UTC)
+                elif isinstance(stat_start, datetime):
+                    last_stat_start_dt = dt_util.as_utc(stat_start)
+                last_ccf_sum = float(last_stat.get("sum") or 0.0)
+        except Exception as err:
+            _LOGGER.debug("Could not query last water statistic: %s", err)
+        try:
+            last_cost_stats = await get_instance(self.hass).async_add_executor_job(
+                get_last_statistics, self.hass, 1, cost_id, True, {"sum", "start"},
+            )
+            if cost_id in last_cost_stats and last_cost_stats[cost_id]:
+                last_cost_sum = float(last_cost_stats[cost_id][0].get("sum") or 0.0)
+        except Exception as err:
+            _LOGGER.debug("Could not query last water cost statistic: %s", err)
+
+        consumption_stats: list[StatisticData] = []
+        cost_stats: list[StatisticData] = []
+
+        if last_stat_start_dt is None:
+            # First run: add a zero-baseline one day before the first record
+            baseline_dt = sorted_records[0]["start"] - timedelta(days=1)
+            consumption_stats.append(StatisticData(start=baseline_dt, state=0.0, sum=0.0))
+            cost_stats.append(StatisticData(start=baseline_dt, state=0.0, sum=0.0))
+            running_ccf = 0.0
+            running_cost = 0.0
+            records_to_process = sorted_records
+        else:
+            records_to_process = [r for r in sorted_records if r["start"] > last_stat_start_dt]
+            running_ccf = last_ccf_sum
+            running_cost = last_cost_sum
+
+        if not records_to_process and len(consumption_stats) <= 1:
+            return 0
+
+        # Convert CCF to ft³ for HA unit_class=volume (1 CCF = 100 ft³)
+        for r in records_to_process:
+            ft3 = round(r["ccf"] * 100, 2)
+            running_ccf += ft3
+            running_cost += r["cost"]
+            consumption_stats.append(StatisticData(
+                start=r["start"], state=ft3, sum=round(running_ccf, 2)
+            ))
+            cost_stats.append(StatisticData(
+                start=r["start"], state=round(r["cost"], 4), sum=round(running_cost, 4)
+            ))
+
+        async_add_external_statistics(self.hass, consumption_meta, consumption_stats)
+        async_add_external_statistics(self.hass, cost_meta, cost_stats)
+        _LOGGER.info(
+            "Added %d water statistics into LTS (%s)", len(records_to_process), consumption_id
+        )
+        return len(records_to_process)
     async def async_backfill_history(
         self,
         start_date: str | None = None,
@@ -815,7 +962,7 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
             start_date_str = str(start_date).strip()
 
         _LOGGER.info(
-            "Starting PSE&G historical backfill from %s to %s...",
+            "Starting MyMeter historical backfill from %s to %s...",
             start_date_str,
             end_date_str,
         )
@@ -843,7 +990,7 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                     90,
                 )
             elif reauth_res == "skipped_cooldown":
-                raise HomeAssistantError("PSE&G re-authentication cooldown active; please retry backfill in a moment") from auth_err
+                raise HomeAssistantError("MyMeter re-authentication cooldown active; please retry backfill in a moment") from auth_err
             else:
                 self.auth_required = True
                 self.status = "auth_required"
@@ -855,18 +1002,18 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                 self._raise_auth_issues(str(auth_err), addon_offline=addon_offline)
                 if is_cookie_mode:
                     raise HomeAssistantError(
-                        "PSE&G session cookie has expired. Please re-authenticate under Settings > Devices & Services > PSE&G > Reconfigure."
+                        "MyMeter session cookie has expired. Please re-authenticate under Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy > Reconfigure."
                     ) from auth_err
                 if addon_offline:
                     raise HomeAssistantError(
-                        "PSE&G companion service is unreachable. Please verify the companion add-on or Docker container is running, or re-authenticate under Settings > Devices & Services > PSE&G > Reconfigure."
+                        "MyMeter companion service is unreachable. Please verify the companion add-on or Docker container is running, or re-authenticate under Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy > Reconfigure."
                     ) from auth_err
                 raise HomeAssistantError(
-                    "Session expired or authentication failed. Please re-authenticate under Settings > Devices & Services > PSE&G."
+                    "Session expired or authentication failed. Please re-authenticate under Settings > Devices Devices Devices & Services > PSE&G Services > MyMeter Energy Services > MyMeter Energy."
                 ) from auth_err
 
         if not records:
-            _LOGGER.warning("No historical records returned from PSE&G for %s to %s", start_date_str, end_date_str)
+            _LOGGER.warning("No historical records returned from MyMeter for %s to %s", start_date_str, end_date_str)
             return 0
 
         inserted_count = await self.async_record_statistics(records, is_backfill=True)
@@ -885,5 +1032,5 @@ class PsegDataUpdateCoordinator(DataUpdateCoordinator[Dict[str, Any]]):
                 self._last_valid_data["previous_cost"] = prev_record["cost"]
             self.async_set_updated_data(self._last_valid_data)
 
-        _LOGGER.info("Completed PSE&G backfill: daily statistics imported: %d", inserted_count)
+        _LOGGER.info("Completed MyMeter backfill: daily statistics imported: %d", inserted_count)
         return inserted_count
